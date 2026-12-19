@@ -1,86 +1,94 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using UltraDES;
 using DFA = UltraDES.DeterministicFiniteAutomaton;
 
-namespace PlanningDES.Problems
+namespace PlanningDES.Problems;
+
+/// <summary>Two parallel production lines feeding a common assembly and finishing line.</summary>
+public class IndustrialTransferLine : ISchedulingProblem, IModularSchedulingProblem, IEnergyAwareProblem, IResourceMappedProblem
 {
-    public class IndustrialTransferLine : ISchedulingProblem
+    private readonly FactoryModel _model;
+
+    /// <summary>Creates the six machines, three transfer buffers and two-input assembly buffer.</summary>
+    public IndustrialTransferLine()
     {
-        private readonly Dictionary<int, AbstractEvent> _e;
+        var e = FactoryModel.NumberedEvents(Enumerable.Range(1, 12));
+        Events = e.Values.ToList();
+        float[] durations = [25, 25, 38, 21, 19, 24];
+        var map = new ResourceMap(durations.Select((time, i) =>
+            new ResourceOperation($"M{i + 1}", "Process", e[2 * i + 1], e[2 * i + 2], time)));
+        var plants = map.Operations.Select(op => FactoryModel.Machine(op.ResourceName, op.StartEvent, op.EndEvent));
 
-        public IndustrialTransferLine()
+        var s = FactoryModel.States(4, 0);
+        DFA Buffer(string name, int put, int take) => new(new Transition[]
         {
-            _e = new[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}.ToDictionary(alias => alias,
-                alias => (AbstractEvent) new Event($"{alias}", alias % 2 == 0 ? Controllability.Uncontrollable : Controllability.Controllable));
+            (s[0], e[put], s[1]), (s[1], e[take], s[0])
+        }, s[0], name);
 
-            var s = new[] {new ExpandedState("I", 0, Marking.Marked), new ExpandedState("W", 1, Marking.Unmarked)};
-
-            var m1 = new DFA(new[] {new Transition(s[0], _e[1], s[1]), new Transition(s[1], _e[2], s[0])}, s[0], "M1");
-
-            var m2 = new DFA(
-                new[] {new Transition(s[0], _e[3], s[1]), new Transition(s[1], _e[4], s[0])}, s[0], "M2");
-
-            var m3 = new DFA(
-                new[] {new Transition(s[0], _e[5], s[1]), new Transition(s[1], _e[6], s[0])}, s[0], "M3");
-
-            var m4 = new DFA(
-                new[] {new Transition(s[0], _e[7], s[1]), new Transition(s[1], _e[8], s[0])}, s[0], "M4");
-
-            var m5 = new DFA(
-                new[] {new Transition(s[0], _e[9], s[1]), new Transition(s[1], _e[10], s[0])}, s[0], "M5");
-
-            var m6 = new DFA(
-                new[] {new Transition(s[0], _e[11], s[1]), new Transition(s[1], _e[12], s[0])}, s[0], "M6");
-
-            s = Enumerable.Range(0, 4)
-                .Select(i => new ExpandedState(i.ToString(), 0, i == 0 ? Marking.Marked : Marking.Unmarked)).ToArray();
-
-            var e1 = new DFA(
-                new[] {new Transition(s[0], _e[2], s[1]), new Transition(s[1], _e[3], s[0])}, s[0], "E1");
-
-            var e2 = new DFA(
-                new[] {new Transition(s[0], _e[6], s[1]), new Transition(s[1], _e[7], s[0])}, s[0], "E2");
-
-            var e3 = new DFA(
-                new[]
-                {
-                    new Transition(s[0], _e[4], s[1]), new Transition(s[1], _e[8], s[2]),
-                    new Transition(s[0], _e[8], s[3]), new Transition(s[3], _e[4], s[2]),
-                    new Transition(s[2], _e[9], s[0])
-                }, s[0], "E3");
-
-            var e4 = new DFA(
-                new[] {new Transition(s[0], _e[10], s[1]), new Transition(s[1], _e[11], s[0])}, s[0], "E4");
-
-            Supervisor = DFA.MonolithicSupervisor(new[] {m1, m2, m3, m4, m5, m6}, new[] {e1, e2, e3, e4}, true);
-
-            Events = _e.Values.ToList();
-
-            Transitions = Supervisor.Transitions.GroupBy(t => t.Origin)
-                .ToDictionary(g => g.Key, g => g.ToDictionary(t => t.Trigger, t => t.Destination));
-
-        }
-        public DFA Supervisor { get; }
-        public IEnumerable<AbstractEvent> Events { get; }
-        public Dictionary<AbstractState, Dictionary<AbstractEvent, AbstractState>> Transitions { get; }
-        public int Depth => 12;
-
-        public Scheduler InitialScheduler =>
-            new Scheduler(_e.Select(kvp => (kvp.Value, kvp.Value.IsControllable ? 0.0f : float.PositiveInfinity)),
-                new[]
-                {
-                    (_e[1], _e[2], 25f), (_e[3], _e[4], 25f), (_e[5], _e[6], 38f), (_e[7], _e[8], 21f),
-                    (_e[9], _e[10], 19f), (_e[11], _e[12], 24f),
-                });
-        public AbstractState InitialState => Supervisor.InitialState;
-        public AbstractState TargetState => Supervisor.InitialState;
-
-        public Restriction InitialRestrition(int products) =>
-            new Restriction(new[]
-            {
-                (_e[01], (uint) (1 * products)), (_e[03], (uint) (1 * products)), (_e[05], (uint) (1 * products)),
-                (_e[07], (uint) (1 * products)), (_e[09], (uint) (1 * products)), (_e[11], (uint) (1 * products)),
-            });
+        // M5 consumes one output from M2 and one from M4, in either arrival order.
+        var assembly = new DFA(new Transition[]
+        {
+            (s[0], e[4], s[1]), (s[1], e[8], s[2]),
+            (s[0], e[8], s[3]), (s[3], e[4], s[2]), (s[2], e[9], s[0])
+        }, s[0], "E3");
+        _model = new FactoryModel(plants, [Buffer("E1", 2, 3), Buffer("E2", 6, 7), assembly, Buffer("E4", 10, 11)],
+            map, new() { ["M1"] = 1.5, ["M2"] = 1.5, ["M3"] = 2, ["M4"] = 1.2, ["M5"] = 2.5, ["M6"] = 1 });
     }
+
+    /// <inheritdoc/>
+    public int Depth => 12;
+
+    /// <inheritdoc/>
+    public Restriction InitialRestrition(int products) =>
+        new(Events.Where(e => e.IsControllable).Select(e => (e, (uint)products)));
+
+    /// <inheritdoc/>
+    public DFA Supervisor => _model.Supervisor;
+
+    /// <inheritdoc/>
+    public IEnumerable<AbstractEvent> Events { get; }
+
+    /// <inheritdoc/>
+    public Dictionary<AbstractState, Dictionary<AbstractEvent, AbstractState>> Transitions => _model.Transitions;
+
+    /// <inheritdoc/>
+    public AbstractState InitialState => Supervisor.InitialState;
+
+    /// <inheritdoc/>
+    public AbstractState TargetState => InitialState;
+
+    /// <inheritdoc/>
+    public Scheduler InitialScheduler => _model.CreateScheduler(Events);
+
+    /// <inheritdoc/>
+    public IReadOnlyList<DFA> Plants => _model.Plants;
+
+    /// <inheritdoc/>
+    public IReadOnlyList<DFA> Specifications => _model.Specifications;
+
+    /// <inheritdoc/>
+    public IReadOnlyList<DFA> LocalSupervisors => _model.LocalSupervisors;
+
+    /// <inheritdoc/>
+    public ModularState InitialModularState => _model.InitialModularState;
+
+    /// <inheritdoc/>
+    public ModularState TargetModularState => InitialModularState;
+
+    /// <inheritdoc/>
+    public Restriction InitialModularRestriction(int products) => InitialRestrition(products);
+
+    /// <inheritdoc/>
+    public ISet<AbstractEvent> GetEnabledEvents(ModularState state) => _model.Engine.GetEnabledEvents(state);
+
+    /// <inheritdoc/>
+    public bool TryTransition(ModularState state, AbstractEvent e, out ModularState? nextState) =>
+        _model.Engine.TryTransition(state, e, out nextState);
+
+    /// <inheritdoc/>
+    public ResourceMap ResourceMap => _model.ResourceMap;
+
+    /// <inheritdoc/>
+    public EnergyProfile EnergyProfile => _model.EnergyProfile;
 }

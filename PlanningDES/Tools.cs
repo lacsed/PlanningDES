@@ -7,11 +7,14 @@ using UltraDES;
 
 namespace PlanningDES
 {
+    /// <summary>Utilities for evaluating schedules, states and execution times.</summary>
     public static class Tools
     {
+        /// <summary>Copies the sequence into a hash set.</summary>
         public static HashSet<T> ToSet<T>(this IEnumerable<T> seq) => new HashSet<T>(seq);
 
-        public static (float, AbstractEvent[]) TimeEvaluationControllable(this ISchedulingProblem problem, AbstractEvent[] sequence, AbstractState target = null)
+        /// <summary>Evaluates controllable events, inserting enabled uncontrollable events as needed to reach the target.</summary>
+        public static (float, AbstractEvent[]) TimeEvaluationControllable(this ISchedulingProblem problem, AbstractEvent[] sequence, AbstractState? target = null)
         {
             target = target ?? problem.TargetState;
             var state = problem.InitialState;
@@ -24,7 +27,7 @@ namespace PlanningDES
 
             while (true)
             {
-                Transition trans = null;
+                Transition? trans = null;
                 if (k < sequence.Length)
                 {
                     if (transitions[state].ContainsKey(sequence[k]))
@@ -61,7 +64,8 @@ namespace PlanningDES
             return (time, events.ToArray());
         }
 
-        public static (float, AbstractEvent[]) TimeEvaluationControllableRandom(this ISchedulingProblem problem, AbstractEvent[] sequence, Random rnd, AbstractState target, double stdDeviation)
+        /// <summary>Evaluates controllable events with a normally distributed timing bias at each step.</summary>
+        public static (float, AbstractEvent[]) TimeEvaluationControllableRandom(this ISchedulingProblem problem, AbstractEvent[] sequence, Random rnd, AbstractState? target, double stdDeviation)
         {
             target = target ?? problem.TargetState;
             var state = problem.InitialState;
@@ -74,7 +78,7 @@ namespace PlanningDES
 
             while (true)
             {
-                Transition trans = null;
+                Transition? trans = null;
                 if (k < sequence.Length)
                 {
                     if (transitions[state].ContainsKey(sequence[k]))
@@ -119,7 +123,8 @@ namespace PlanningDES
             return mean + stdDev * stdNormal;
         }
 
-        public static float TimeEvaluation(this ISchedulingProblem problem, AbstractEvent[] sequence, AbstractState target = null)
+        /// <summary>Returns the elapsed time for a full event sequence that reaches the target.</summary>
+        public static float TimeEvaluation(this ISchedulingProblem problem, AbstractEvent[] sequence, AbstractState? target = null)
         {
             target = target ?? problem.TargetState;
             var state = problem.InitialState;
@@ -145,7 +150,8 @@ namespace PlanningDES
             return time;
         }
 
-        public static float MetricEvaluation(this ISchedulingProblem problem, AbstractEvent[] sequence, Func<(AbstractState origin, AbstractEvent trigger, AbstractState destination), float> value, AbstractState target = null)
+        /// <summary>Sums a transition metric over an event sequence that reaches the target.</summary>
+        public static float MetricEvaluation(this ISchedulingProblem problem, AbstractEvent[] sequence, Func<(AbstractState origin, AbstractEvent trigger, AbstractState destination), float> value, AbstractState? target = null)
         {
             target = target ?? problem.TargetState;
             var state = problem.InitialState;
@@ -171,6 +177,7 @@ namespace PlanningDES
             return metric;
         }
 
+        /// <summary>Counts active tasks recursively across the components of a state.</summary>
         public static uint ActiveTasks(this AbstractState state)
         {
             if (state is ExpandedState expandedState) return expandedState.Tasks;
@@ -178,6 +185,7 @@ namespace PlanningDES
             return 0u;
         }
 
+        /// <summary>Runs a function and returns the elapsed seconds and its result.</summary>
         public static (double time, T result) Timming<T>(this Func<T> f)
         {
             var timer = new Stopwatch();
@@ -188,6 +196,7 @@ namespace PlanningDES
             return (timer.ElapsedMilliseconds / 1000.0, result);
         }
 
+        /// <summary>Runs an action and returns the elapsed seconds.</summary>
         public static double Timming<T>(this Action f)
         {
             var timer = new Stopwatch();
