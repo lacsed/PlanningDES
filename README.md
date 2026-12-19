@@ -73,6 +73,18 @@ Console.WriteLine($"{goal.TotalRemaining} starts in {fms.ComputeDepth(order)} ev
 
 Pass `batchRestriction: goal` to `SequenceValidator.Validate` when checking a candidate for this order. The original API spelling, `InitialRestrition(1)`, still means one balanced batch: one ProductA and one ProductB, or 44 events. Omitted product types have quantity zero.
 
+For continuous production, use `StochasticDemandScenario` to replay sampled orders. `GetArrivalsInWindow(from, to)` includes `from` and excludes `to`, so adjacent windows count each arrival once. `TotalDemand()` includes the initial order and all arrivals; `NewDemandWeight` is a priority for your scheduling policy, not a quantity multiplier.
+
+```csharp
+var shift = new StochasticDemandScenario("Day shift", goal,
+    [new DemandArrival(30f, fms.InitialRestrition(1), "Rush", NewDemandWeight: 0.8)]);
+var outstanding = shift.BaseRestriction;
+foreach (var arrival in shift.GetArrivalsInWindow(0f, 60f))
+    outstanding = outstanding.Combine(arrival.AdditionalDemand);
+```
+
+When comparing search states, use `Scheduler.GetClockHash()` to group candidates and `ClocksEqual` to confirm a match. Both ignore `ElapsedTime`, so you can compare completion times separately.
+
 ### Blocking flexible job shops
 
 Append this example to run two jobs through two machines. A job keeps its current machine after processing finishes until its next operation starts. Finishing the final operation releases the machine immediately.
