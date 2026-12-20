@@ -146,3 +146,34 @@ As plantas representam o comportamento das máquinas e as especificações defin
 Nos [exemplos em C#](#quickstart), duas peças levam 30 segundos em série e 25 segundos com operações simultâneas. O validador verifica se a sequência respeita os supervisores, as plantas, a meta do lote e, opcionalmente, os tempos. O simulador calcula o consumo de energia e permite simulações de Monte Carlo com durações aleatórias. O comparador mostra o desempenho das sequências, e o exportador gera dados e gráficos de Gantt.
 
 Para definir um lote com produtos diferentes, use `InitialRestriction` com as quantidades de cada tipo. No sistema flexível, `InitialRestrition(1)` mantém a convenção original de uma unidade de `ProductA` e uma de `ProductB`. Para compilar e executar os testes, instale o SDK do .NET 8 e rode `dotnet test -c Release` na raiz do repositório.
+
+## Generic modeling, algorithm primitives & expanded benchmarks
+
+### 1. Generic modeling & I/O (`PlanningDES.Core` & `PlanningDES.IO`)
+- **Optimized `Restriction`:** backed by a shared immutable layout and indexed `uint[]` counts, with order-independent `GetRestrictionHash()` and `CountsEqual(Restriction)`.
+- **Unified state space (`ISchedulableSystem<TState>` / `ISchedulableSystem`):** wraps monolithic (`MonolithicSchedulableSystem`) and local-modular (`ModularSchedulableSystem`) problems behind one on-demand transition contract with pluggable goal conditions (`TargetStateGoalCondition`, `MarkedStateGoalCondition`, `TargetStatesGoalCondition`, `PredicateGoalCondition`).
+- **Fluent problem builder (`SchedulingProblemBuilder` & `GenericSchedulingProblem`):** assemble custom DES scheduling problems from plants, specifications, durations, `ResourceMap`, `EnergyProfile`, product types, release/due dates, and automatic monolithic or local-modular synthesis.
+- **Pluggable objectives (`IScheduleObjective`):** `MakespanObjective`, `TotalEnergyObjective`, `WeightedSumObjective`, `TotalTardinessObjective`, `MaxLatenessObjective`, `SequenceDependentSetupObjective`, and `CyclicThroughputObjective`.
+- **Serialization (`ProblemSerializer`):** JSON import/export of scheduling metadata plus direct loading of UltraDES/Supremica `.ads`, `.xml`, and `.wmod` models.
+
+### 2. Primitives for search, RL, MILP/CP-SAT & online disruptions (`PlanningDES.Algorithms` & `PlanningDES.IO`)
+- **Admissible lower bounds (`ILowerBoundEstimator`):** `ZeroLowerBound`, `RemainingWorkLowerBound`, and `CriticalResourceLowerBound` (with per-resource breakdown via `EstimatePerResource`) for A*, IDA*, Branch-and-Bound, and Beam Search.
+- **Gymnasium-style environment (`SchedulingEnvironment`):** `Reset`, `Step`, `GetValidActions`, `GetActionMask`, normalized numeric observations (`DefaultStateFeatureExtractor`), and deep `Clone()` for MCTS, Beam Search, and Deep RL in both monolithic and local-modular modes.
+- **MILP / CP-SAT export (`OptimizationModelExporter`):** exports resources, tasks, durations, demands, release/due dates, power rates, and optional transition graphs to structured JSON for OR-Tools CP-SAT, HiGHS, Pyomo, or Gurobi.
+- **Online disruptions (`FaultAndReworkScenario`):** `ResourceFaultEvent`, `ReworkProbabilityModel`, `DisruptionScenario` (including `CreateRandomFaults`), and `TimedSequenceSimulator.SimulateWithDisruptions` / `SimulateModularWithDisruptions`.
+
+### 3. New DES & Job Shop / FJSP benchmarks + executable examples
+- **Classic DES benchmarks (`PlanningDES.Problems`):**
+  - `ReworkManufacturingCell`: manufacturing cell with inspection and rework loop (SBAI 2019).
+  - `AgvTransferSystem`: multi-AGV shared collision-zone system (Wonham-inspired, modular-friendly).
+  - `ParametricFms`: configurable N-machine, M-buffer, K-product FMS generator for scalability studies.
+  - `EnergyModeFactory`: 3-mode machines (`Off` / `Idle` / `Working`) with warmup and shutdown transitions (DEDS 2023).
+- **Classic Job Shop / FJSP benchmarks & parsers (`PlanningDES.Problems.Fjsp`):**
+  - `FjspInstance.ParseJobShop` (OR-Library / Taillard format with automatic 0-based/1-based detection) and `FjspInstance.Parse` (Brandimarte `.fjs`).
+  - Built-in instances in `FjspBenchmarks`: **FT06** (opt = 55), **LA01** (opt = 666), **MK01** (best = 40), **MK02** (best = 26), plus `FT06Subset` and `MK01Subset` for fast monolithic tests.
+- **Runnable CLI examples (`PlanningDES.Examples`):**
+
+```sh
+dotnet run --project PlanningDES.Examples -c Release -- --example all
+dotnet run --project PlanningDES.Examples -c Release -- --example builder
+```

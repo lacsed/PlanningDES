@@ -89,6 +89,7 @@ public static class TimedSequenceSimulator
             float delta = scheduler[e];
             double cost = energy?.ComputeStepEnergy(e, delta, checked((int)tasks), tracker.Busy) ?? 0;
             total += cost;
+            if (model is DisruptionDurationModel dm) dm.CurrentTime = start + delta;
             scheduler = model is null ? scheduler.Update(e) : scheduler.Update(e, model, rng);
             state = next;
             tasks = path.Tasks(state);
@@ -191,6 +192,152 @@ public static class TimedSequenceSimulator
         double energyDeviation = times.Count == 0 ? double.NaN : Math.Sqrt(energyM2 / times.Count);
         return new MonteCarloReport(iterations, times.Count, (float)mean, (float)deviation, Quantile(0), Quantile(1),
             Quantile(.5), Quantile(.9), Quantile(.95), Quantile(.99), meanEnergy, energyDeviation, times.AsReadOnly());
+    }
+
+    /// <summary>
+    /// Simulates a global supervisor under online resource faults/maintenance and probabilistic rework.
+    /// Uses automatic uncontrollable completion so delayed events finish in chronological order.
+    /// </summary>
+    public static DisruptedSimulationResult SimulateWithDisruptions(
+        ISchedulingProblem problem,
+        IEnumerable<AbstractEvent> sequence,
+        DisruptionScenario scenario,
+        int seed = 42,
+        EnergyProfile? energyProfile = null,
+        ResourceMap? resourceMap = null,
+        AbstractState? targetState = null)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+        ArgumentNullException.ThrowIfNull(sequence);
+        ArgumentNullException.ThrowIfNull(scenario);
+
+        var map = resourceMap ?? (problem as IResourceMappedProblem)?.ResourceMap;
+        var rng = new Random(seed);
+        var model = new DisruptionDurationModel(scenario, map);
+        var trace = Run(problem, SupervisorReplay.Global(problem, targetState), problem.InitialScheduler,
+            sequence, energyProfile, map, model, rng, autoComplete: true);
+
+        return new DisruptedSimulationResult(
+            trace,
+            model.FaultsTriggered,
+            model.TotalFaultDowntime,
+            model.ReworkEventsTriggered,
+            model.TotalReworkDelay,
+            model.Log.AsReadOnly());
+    }
+
+    /// <summary>
+    /// Simulates local-modular supervisors under online resource faults/maintenance and probabilistic rework.
+    /// </summary>
+    public static DisruptedSimulationResult SimulateModularWithDisruptions(
+        IModularSchedulingProblem problem,
+        IEnumerable<AbstractEvent> sequence,
+        DisruptionScenario scenario,
+        int seed = 42,
+        EnergyProfile? energyProfile = null,
+        ResourceMap? resourceMap = null)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+        ArgumentNullException.ThrowIfNull(sequence);
+        ArgumentNullException.ThrowIfNull(scenario);
+
+        var map = resourceMap ?? (problem as IResourceMappedProblem)?.ResourceMap;
+        var rng = new Random(seed);
+        var model = new DisruptionDurationModel(scenario, map);
+        var trace = Run(problem, SupervisorReplay.Local(problem), problem.InitialScheduler,
+            sequence, energyProfile, map, model, rng, autoComplete: true);
+
+        return new DisruptedSimulationResult(
+            trace,
+            model.FaultsTriggered,
+            model.TotalFaultDowntime,
+            model.ReworkEventsTriggered,
+            model.TotalReworkDelay,
+            model.Log.AsReadOnly());
+    }
+
+    private sealed class DisruptionDurationModel : IDurationModel
+    {
+        private readonly DisruptionScenario _scenario;
+        private readonly ResourceMap? _map;
+        private readonly HashSet<int> _appliedFaultIndices = new();
+
+        internal float CurrentTime { get; set; }
+        internal int FaultsTriggered { get; private set; }
+        internal float TotalFaultDowntime { get; private set; }
+        internal int ReworkEventsTriggered { get; private set; }
+        internal float TotalReworkDelay { get; private set; }
+        internal List<string> Log { get; } = new();
+
+        internal DisruptionDurationModel(DisruptionScenario scenario, ResourceMap? map)
+        {
+            _scenario = scenario;
+            _map = map;
+        }
+
+        public float ExpectedDuration(AbstractEvent startEvent, AbstractEvent endEvent, float nominalDuration)
+        {
+            if (_scenario.ReworkModel is null) return nominalDuration;
+            double p = Math.Max(
+                _scenario.ReworkModel.GetReworkProbability(endEvent),
+                _scenario.ReworkModel.GetReworkProbability(startEvent));
+            var trigger = _scenario.ReworkModel.GetReworkProbability(endEvent) >= _scenario.ReworkModel.GetReworkProbability(startEvent)
+                ? endEvent : startEvent;
+            return nominalDuration + (float)(p * _scenario.ReworkModel.GetExtraDuration(trigger, nominalDuration));
+        }
+
+        public float Sample(AbstractEvent startEvent, AbstractEvent endEvent, float nominalDuration, Random rng)
+        {
+            float duration = nominalDuration;
+
+            if (_map is not null && _scenario.Faults.Count > 0)
+            {
+                var matchingResources = _map.ByStartEvent[startEvent]
+                    .Where(op => op.EndEvent == endEvent)
+                    .Select(op => op.ResourceName)
+                    .Distinct(StringComparer.Ordinal);
+
+                foreach (var resource in matchingResources)
+                {
+                    for (int i = 0; i < _scenario.Faults.Count; i++)
+                    {
+                        if (_appliedFaultIndices.Contains(i)) continue;
+                        var fault = _scenario.Faults[i];
+                        if (!string.Equals(fault.ResourceName, resource, StringComparison.Ordinal)) continue;
+
+                        if (fault.StartTime <= CurrentTime + duration && fault.EndTime >= CurrentTime)
+                        {
+                            _appliedFaultIndices.Add(i);
+                            duration += fault.RepairDuration;
+                            FaultsTriggered++;
+                            TotalFaultDowntime += fault.RepairDuration;
+                            Log.Add($"[{fault.Reason}] {resource} at t={fault.StartTime:F2}: +{fault.RepairDuration:F2}s during {startEvent}->{endEvent}");
+                        }
+                    }
+                }
+            }
+
+            if (_scenario.ReworkModel is not null)
+            {
+                double pEnd = _scenario.ReworkModel.GetReworkProbability(endEvent);
+                double pStart = _scenario.ReworkModel.GetReworkProbability(startEvent);
+                double p = Math.Max(pEnd, pStart);
+                if (p > 0.0 && rng.NextDouble() < p)
+                {
+                    var trigger = pEnd >= pStart ? endEvent : startEvent;
+                    float extra = _scenario.ReworkModel.GetExtraDuration(trigger, nominalDuration);
+                    if (extra > 0f)
+                    {
+                        duration += extra;
+                        ReworkEventsTriggered++;
+                        TotalReworkDelay += extra;
+                        Log.Add($"[Rework] {startEvent}->{endEvent} (p={p:P0}): +{extra:F2}s");
+                    }
+                }
+            }
+
+            return duration;
+        }
     }
 }
 
