@@ -165,7 +165,7 @@ Para definir um lote com produtos diferentes, use `InitialRestriction` com as qu
 ### 3. New DES & Job Shop / FJSP benchmarks + executable examples
 - **Classic DES benchmarks (`PlanningDES.Problems`):**
   - `ReworkManufacturingCell`: manufacturing cell with inspection and rework loop (SBAI 2019).
-  - `AgvTransferSystem`: multi-AGV shared collision-zone system (Wonham-inspired, modular-friendly).
+  - `AirspaceCorridorUtm` (multi-UAV heterogeneous airspace corridor & charging station UTM benchmark, Loures 2026), `AgvTransferSystem`: multi-AGV shared collision-zone system (Wonham-inspired, modular-friendly).
   - `ParametricFms`: configurable N-machine, M-buffer, K-product FMS generator for scalability studies.
   - `EnergyModeFactory`: 3-mode machines (`Off` / `Idle` / `Working`) with warmup and shutdown transitions (DEDS 2023).
 - **Classic Job Shop / FJSP benchmarks & parsers (`PlanningDES.Problems.Fjsp`):**
